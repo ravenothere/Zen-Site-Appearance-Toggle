@@ -136,15 +136,22 @@
     setWorkspaceMap(map);
   }
 
-  const _sessionState = new Map();
-  let _savedMap = getWorkspaceMap();
+  // Kept on the window, not in this copy of the script, so the overrides
+  // survive Sine reloading its scripts (stop(), then a fresh load). They go
+  // away with the window.
+  const _windowState = (window.__zenSiteAppearanceToggleState ??= {
+    overrides: new Map(),
+    saved: getWorkspaceMap(),
+  });
+  const _sessionState = _windowState.overrides;
 
   function onSavedDefaults() {
     const map = getWorkspaceMap();
-    for (const uuid of new Set([...Object.keys(map), ...Object.keys(_savedMap)])) {
-      if (map[uuid] !== _savedMap[uuid]) _sessionState.delete(uuid);
+    const saved = _windowState.saved;
+    for (const uuid of new Set([...Object.keys(map), ...Object.keys(saved)])) {
+      if (map[uuid] !== saved[uuid]) _sessionState.delete(uuid);
     }
-    _savedMap = map;
+    _windowState.saved = map;
   }
 
   function getEffectiveState(uuid) {
@@ -379,6 +386,7 @@
     }
 
     setupContextMenu(document.getElementById(WIDGET_ID), document);
+    onSavedDefaults(); // drop overrides whose saved default changed while the mod was off
     startWorkspaceTracking();
 
     for (const key of Object.values(P)) {
