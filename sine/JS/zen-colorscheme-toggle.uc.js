@@ -28,17 +28,42 @@
     return "data:image/svg+xml;utf8," + encodeURIComponent(svgContent);
   }
 
-  const ORIG_MOON = makeSrc(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="context-fill" fill-opacity="context-fill-opacity">
+  // Gecko 159 (Zen 1.24) no longer applies context-fill to data: images in the
+  // browser window, so the embedded icons below render black on every theme.
+  // The same icons shipped as files in icons/ next to this script load from a
+  // chrome:// address, which keeps the toolbar's icon colour. If the file isn't
+  // there (for example only the script was copied), the embedded icon is used.
+  function packagedSrc(name, svgContent) {
+    const scripts = [
+      Components.stack.filename,
+      // Sine's own address for this script, in case the loader reports another one.
+      "chrome://sine/content/zen-site-appearance-toggle/sine/JS/zen-colorscheme-toggle.uc.js",
+    ];
+    for (const script of scripts) {
+      try {
+        const uri = Services.io.newURI("icons/" + name + ".svg", null, Services.io.newURI(script));
+        if (!uri.schemeIs("chrome")) continue;
+        const file = Cc["@mozilla.org/chrome/chrome-registry;1"]
+          .getService(Ci.nsIChromeRegistry)
+          .convertChromeURL(uri)
+          .QueryInterface(Ci.nsIFileURL).file;
+        if (file.exists()) return uri.spec;
+      } catch {}
+    }
+    return makeSrc(svgContent);
+  }
+
+  const ORIG_MOON = packagedSrc("moon", `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="context-fill" fill-opacity="context-fill-opacity">
     <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
   </svg>`);
 
-  const ORIG_SPARKLE = makeSrc(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="context-fill" fill-opacity="context-fill-opacity">
+  const ORIG_SPARKLE = packagedSrc("sparkle", `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="context-fill" fill-opacity="context-fill-opacity">
     <path d="M16 2c0 0 1.1 5.2 2.8 7 1.7 1.8 6.7 3 6.7 3s-5 1.2-6.7 3c-1.7 1.8-2.8 7-2.8 7s-1.1-5.2-2.8-7C11.5 13.2 6.5 12 6.5 12s5-1.2 6.7-3C14.9 7.2 16 2 16 2z"/>
     <path d="M5.5 2c0 0 .6 2.6 1.6 3.6C8.1 6.6 10.5 7.2 10.5 7.2S8.1 7.8 7.1 8.8C6.1 9.8 5.5 12.4 5.5 12.4S4.9 9.8 3.9 8.8C2.9 7.8.5 7.2.5 7.2S2.9 6.6 3.9 5.6C4.9 4.6 5.5 2 5.5 2z"/>
     <path d="M4.5 14c0 0 .5 2 1.2 2.7C6.4 17.4 8.5 18 8.5 18s-2.1.6-2.8 1.3C5 20 4.5 22 4.5 22s-.5-2-1.2-2.7C2.6 18.6.5 18 .5 18s2.1-.6 2.8-1.3C4 16 4.5 14 4.5 14z"/>
   </svg>`);
 
-  const ORIG_SUN = makeSrc(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="context-fill" fill-opacity="context-fill-opacity">
+  const ORIG_SUN = packagedSrc("sun", `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="context-fill" fill-opacity="context-fill-opacity">
     <circle cx="12" cy="12" r="4.5"/>
     <rect x="10.75" y="1"  width="2.5" height="4" rx="1.25" ry="1.25"/>
     <rect x="10.75" y="1"  width="2.5" height="4" rx="1.25" ry="1.25" transform="rotate(45 12 12)"/>
@@ -69,8 +94,29 @@
   }
 
   function getActiveWorkspaceId() {
-    try { return gBrowser.selectedTab.getAttribute("zen-workspace-id") || null; }
+    // Essentials are shared across workspaces and have no tab workspace ID.
+    try { return window.gZenWorkspaces?.activeWorkspace || null; }
     catch { return null; }
+  }
+
+  function startWorkspaceTracking() {
+    gBrowser.tabContainer.addEventListener("TabSelect", onTabSelect);
+    // Zen's UI event also covers workspace data updates; actual switches use
+    // the change-listener API even when the same Essential stays selected.
+    window.addEventListener("ZenWorkspacesUIUpdate", onTabSelect);
+    window.gZenWorkspaces?.addChangeListeners?.(onTabSelect);
+    window.addEventListener("activate", onWindowActivate);
+    onTabSelect();
+    window.gZenWorkspaces?.promiseInitialized?.then(() => {
+      if (!window.closed && window.__zenSiteAppearanceToggle === _api) onTabSelect();
+    });
+  }
+
+  function stopWorkspaceTracking() {
+    window.removeEventListener("activate", onWindowActivate);
+    gBrowser.tabContainer.removeEventListener("TabSelect", onTabSelect);
+    window.removeEventListener("ZenWorkspacesUIUpdate", onTabSelect);
+    window.gZenWorkspaces?.removeChangeListeners?.(onTabSelect);
   }
 
   function getWorkspaceDefault(uuid) {
@@ -78,15 +124,35 @@
     return getWorkspaceMap()[uuid] ?? 0;
   }
 
+  // Saved defaults live only in the shared preference, so every window sees
+  // the same choice. The per-window map below holds only temporary toolbar
+  // overrides; when a workspace's saved default changes (in any window), this
+  // window's temporary override for that workspace is dropped.
   function setWorkspaceDefault(uuid, value) {
     if (!uuid) return;
     const map = getWorkspaceMap();
     map[uuid] = value;
+    _sessionState.delete(uuid);
     setWorkspaceMap(map);
-    _sessionState.set(uuid, value);
   }
 
-  const _sessionState = new Map();
+  // Kept on the window, not in this copy of the script, so the overrides
+  // survive Sine reloading its scripts (stop(), then a fresh load). They go
+  // away with the window.
+  const _windowState = (window.__zenSiteAppearanceToggleState ??= {
+    overrides: new Map(),
+    saved: getWorkspaceMap(),
+  });
+  const _sessionState = _windowState.overrides;
+
+  function onSavedDefaults() {
+    const map = getWorkspaceMap();
+    const saved = _windowState.saved;
+    for (const uuid of new Set([...Object.keys(map), ...Object.keys(saved)])) {
+      if (map[uuid] !== saved[uuid]) _sessionState.delete(uuid);
+    }
+    _windowState.saved = map;
+  }
 
   function getEffectiveState(uuid) {
     if (_sessionState.has(uuid)) return _sessionState.get(uuid);
@@ -94,6 +160,8 @@
   }
 
   function applyWorkspaceState(uuid) {
+    // Do not reset the global preference while Zen is starting, or in Firefox.
+    if (!uuid) return;
     const state = getEffectiveState(uuid);
     if (state === 1) {
       Services.prefs.setIntPref(PREF, 1);
@@ -107,12 +175,28 @@
 
   let _lastWorkspaceId = null;
 
+  // The preference is shared by every window, so only the window in front
+  // applies its workspace's appearance, and applies it again whenever it comes
+  // back to the front.
+  function isFrontWindow() {
+    const active = Services.focus.activeWindow;
+    return active ? active === window : Services.wm.getMostRecentBrowserWindow() === window;
+  }
+
   function onTabSelect() {
     const currentId = getActiveWorkspaceId();
+    if (!currentId || !isFrontWindow()) return;
     if (currentId !== _lastWorkspaceId) {
       _lastWorkspaceId = currentId;
       applyWorkspaceState(currentId);
     }
+  }
+
+  function onWindowActivate() {
+    const currentId = getActiveWorkspaceId();
+    if (!currentId) return;
+    _lastWorkspaceId = currentId;
+    applyWorkspaceState(currentId);
   }
 
   // ── Icon resolution ───────────────────────────────────────────────────
@@ -184,7 +268,10 @@
     { label: "Workspace: Light", value: 1, id: "zen-ws-item-light" },
   ];
 
+  let _menu = null;
+
   function setupContextMenu(btn, doc) {
+    if (!btn || doc.getElementById("zen-ws-sep")) return;
     const toolbarCtx = doc.getElementById("toolbar-context-menu");
     if (!toolbarCtx) return;
 
@@ -193,14 +280,15 @@
     sep.hidden = true;
     toolbarCtx.appendChild(sep);
 
+    const items = [];
     for (const opt of WS_OPTIONS) {
       const item = doc.createXULElement("menuitem");
       item.id = opt.id;
       item.setAttribute("label", opt.label);
       item.setAttribute("type", "radio");
       item.setAttribute("name", "zen-ws-appearance");
-      item.setAttribute("checked", "false");
       item.hidden = true;
+      items.push(item);
       item.addEventListener("command", () => {
         const uuid = getActiveWorkspaceId();
         setWorkspaceDefault(uuid, opt.value);
@@ -210,9 +298,10 @@
     }
 
     let _fromOurBtn = false;
-    btn.addEventListener("contextmenu", () => { _fromOurBtn = true; }, true);
+    const onContext = () => { _fromOurBtn = true; };
+    btn.addEventListener("contextmenu", onContext, true);
 
-    toolbarCtx.addEventListener("popupshowing", () => {
+    const onShowing = () => {
       const show = _fromOurBtn;
       _fromOurBtn = false;
 
@@ -224,45 +313,108 @@
       for (const opt of WS_OPTIONS) {
         const item = doc.getElementById(opt.id);
         item.hidden = !show;
-        if (show) item.setAttribute("checked", current === opt.value ? "true" : "false");
+        // Menus treat any checked attribute as checked, even checked="false".
+        if (show) {
+          if (current === opt.value) item.setAttribute("checked", "true");
+          else item.removeAttribute("checked");
+        }
       }
-    });
+    };
+    toolbarCtx.addEventListener("popupshowing", onShowing);
+    _menu = { btn, toolbarCtx, sep, items, onContext, onShowing };
+  }
+
+  function removeContextMenu() {
+    if (!_menu) return;
+    const { btn, toolbarCtx, sep, items, onContext, onShowing } = _menu;
+    btn.removeEventListener("contextmenu", onContext, true);
+    toolbarCtx.removeEventListener("popupshowing", onShowing);
+    sep.remove();
+    for (const item of items) item.remove();
+    _menu = null;
   }
 
   // ── Init ──────────────────────────────────────────────────────────────
 
+  function toggle() {
+    const s = getState();
+    Services.prefs.setIntPref(PREF, s.next);
+    const uuid = getActiveWorkspaceId();
+    if (uuid) {
+      const sessionVal = s.next === 1 ? 1 : s.next === 0 ? 2 : 0;
+      _sessionState.set(uuid, sessionVal);
+    }
+    refreshAll();
+  }
+
+  let _api = null;
+
+  function onIconPref() {
+    refreshAll();
+  }
+
   function init() {
-    CustomizableUI.createWidget({
-      id:          WIDGET_ID,
-      type:        "button",
-      defaultArea: CustomizableUI.AREA_NAVBAR,
-      label:       "Website Appearance",
-      tooltiptext: "Toggle Website Appearance",
-      onCreated(btn) {
-        setTimeout(() => refreshBtn(btn), 0);
-        setupContextMenu(btn, btn.ownerDocument);
-      },
-      onCommand() {
-        const s = getState();
-        Services.prefs.setIntPref(PREF, s.next);
-        const uuid = getActiveWorkspaceId();
-        if (uuid) {
-          const sessionVal = s.next === 1 ? 1 : s.next === 0 ? 2 : 0;
-          _sessionState.set(uuid, sessionVal);
-        }
-        refreshAll();
-      },
-    });
-
-    gBrowser.tabContainer.addEventListener("TabSelect", onTabSelect);
-
-    for (const key of Object.values(P)) {
-      Services.prefs.addObserver(key, () => refreshAll());
+    // Sine can load the script a second time in the same window. Keep the first
+    // copy, so the button, its menu and workspace tracking share one state, and
+    // hand Sine that copy's stop() again (Sine resets it before each load).
+    if (window.__zenSiteAppearanceToggle) {
+      const stop = window.__zenSiteAppearanceToggle.stop;
+      if (stop) window.addUnloadListener?.(stop);
+      return;
+    }
+    _api = { toggle, setupContextMenu, refreshBtn, stop };
+    window.__zenSiteAppearanceToggle = _api;
+    // Register once globally, but install workspace tracking in every window.
+    if (!CustomizableUI.getWidget(WIDGET_ID)?.source) {
+      CustomizableUI.createWidget({
+        id:          WIDGET_ID,
+        type:        "button",
+        defaultArea: CustomizableUI.AREA_NAVBAR,
+        label:       "Website Appearance",
+        tooltiptext: "Toggle Website Appearance",
+        onCreated(btn) {
+          // Use the copy running in the button's own window.
+          const win = btn.ownerDocument.defaultView;
+          setTimeout(() => win.__zenSiteAppearanceToggle?.refreshBtn(btn), 0);
+          win.__zenSiteAppearanceToggle?.setupContextMenu(btn, btn.ownerDocument);
+        },
+        onCommand(event) {
+          const win = event.target.ownerDocument.defaultView;
+          win.__zenSiteAppearanceToggle?.toggle();
+        },
+      });
     }
 
-    const initialId = getActiveWorkspaceId();
-    _lastWorkspaceId = initialId;
-    applyWorkspaceState(initialId);
+    setupContextMenu(document.getElementById(WIDGET_ID), document);
+    onSavedDefaults(); // drop overrides whose saved default changed while the mod was off
+    startWorkspaceTracking();
+
+    for (const key of Object.values(P)) {
+      Services.prefs.addObserver(key, onIconPref);
+    }
+    Services.prefs.addObserver(WS_MAP_PREF, onSavedDefaults);
+    window.addEventListener("unload", stop, { once: true });
+    // Sine calls this when the mod is disabled or reloaded.
+    window.addUnloadListener?.(stop);
+  }
+
+  // Undo everything init() did in this window. The widget is shared by all
+  // windows, so it is removed only when no other window still uses it.
+  function stop() {
+    if (!_api || window.__zenSiteAppearanceToggle !== _api) return;
+    stopWorkspaceTracking();
+    for (const key of Object.values(P)) {
+      Services.prefs.removeObserver(key, onIconPref);
+    }
+    Services.prefs.removeObserver(WS_MAP_PREF, onSavedDefaults);
+    window.removeEventListener("unload", stop);
+    removeContextMenu();
+    delete window.__zenSiteAppearanceToggle;
+    _api = null;
+    const inUse = Array.from(CustomizableUI.windows).some(
+      (win) => win !== window && win.__zenSiteAppearanceToggle
+    );
+    if (!inUse) CustomizableUI.destroyWidget(WIDGET_ID);
   }
 
   if (document.readyState === "complete") {

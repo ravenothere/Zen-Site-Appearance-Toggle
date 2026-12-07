@@ -17,6 +17,7 @@
     }
   },
   "preferences": "preferences.json",
+  "supportsUnload": true,
   "readme": "https://raw.githubusercontent.com/ravenothere/Zen-Site-Appearance-Toggle/main/README.md",
   "author": "ravenothere",
   "version": "1.1.0",
