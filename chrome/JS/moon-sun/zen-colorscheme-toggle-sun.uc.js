@@ -80,7 +80,9 @@
     window.addEventListener("ZenWorkspacesUIUpdate", onTabSelect);
     window.gZenWorkspaces?.addChangeListeners?.(onTabSelect);
     window.addEventListener("activate", onWindowActivate);
+    Services.prefs.addObserver(WS_MAP_PREF, onSavedDefaults);
     window.addEventListener("unload", () => {
+      Services.prefs.removeObserver(WS_MAP_PREF, onSavedDefaults);
       window.removeEventListener("activate", onWindowActivate);
       gBrowser.tabContainer.removeEventListener("TabSelect", onTabSelect);
       window.removeEventListener("ZenWorkspacesUIUpdate", onTabSelect);
@@ -97,15 +99,28 @@
     return getWorkspaceMap()[uuid] ?? 0;
   }
 
+  // Saved defaults live only in the shared preference, so every window sees
+  // the same choice. The per-window map below holds only temporary toolbar
+  // overrides; when a workspace's saved default changes (in any window), this
+  // window's temporary override for that workspace is dropped.
   function setWorkspaceDefault(uuid, value) {
     if (!uuid) return;
     const map = getWorkspaceMap();
     map[uuid] = value;
+    _sessionState.delete(uuid);
     setWorkspaceMap(map);
-    _sessionState.set(uuid, value);
   }
 
   const _sessionState = new Map();
+  let _savedMap = getWorkspaceMap();
+
+  function onSavedDefaults() {
+    const map = getWorkspaceMap();
+    for (const uuid of new Set([...Object.keys(map), ...Object.keys(_savedMap)])) {
+      if (map[uuid] !== _savedMap[uuid]) _sessionState.delete(uuid);
+    }
+    _savedMap = map;
+  }
 
   function getEffectiveState(uuid) {
     if (_sessionState.has(uuid)) return _sessionState.get(uuid);
