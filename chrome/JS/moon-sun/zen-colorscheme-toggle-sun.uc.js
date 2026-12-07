@@ -171,7 +171,6 @@
       item.setAttribute("label", opt.label);
       item.setAttribute("type", "radio");
       item.setAttribute("name", "zen-ws-appearance");
-      item.setAttribute("checked", "false");
       item.hidden = true;
       item.addEventListener("command", () => {
         const uuid = getActiveWorkspaceId();
@@ -193,7 +192,11 @@
       for (const opt of WS_OPTIONS) {
         const item = document.getElementById(opt.id);
         item.hidden = !show;
-        if (show) item.setAttribute("checked", current === opt.value ? "true" : "false");
+        // Menus treat any checked attribute as checked, even checked="false".
+        if (show) {
+          if (current === opt.value) item.setAttribute("checked", "true");
+          else item.removeAttribute("checked");
+        }
       }
     });
   }
