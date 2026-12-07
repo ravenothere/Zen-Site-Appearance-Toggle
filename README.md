@@ -98,19 +98,21 @@ chrome/
 
 ---
 
-#### Step 2 — Enable SVG context properties
+#### Step 2 — (Optional) SVG context properties
 
-In `about:config`, find and set to `true`:
+Skip this step if you copy the `icons/` folder in Step 3: the toggle's icons use it and follow your toolbar color on their own.
+
+Only if you use the script without its `icons/` folder, find and set this to `true` in `about:config`, so the embedded icons follow your toolbar color (it switches the feature on for every website):
 ```
 svg.context-properties.content.enabled
 ```
-This makes the button icon color automatically match your toolbar icons.
 
 ---
 
 #### Step 3 — Copy the toggle files
 
-- [**`zen-colorscheme-toggle-sparkle.uc.js`**](chrome/JS/zen-colorscheme-toggle-sparkle.uc.js) or [**`zen-colorscheme-toggle-sun.uc.js`**](chrome/JS/zen-colorscheme-toggle-sun.uc.js) → choose **only one** and copy it into `chrome/JS/`
+- [**`zen-colorscheme-toggle-sparkle.uc.js`**](chrome/JS/moon-sparkle/zen-colorscheme-toggle-sparkle.uc.js) or [**`zen-colorscheme-toggle-sun.uc.js`**](chrome/JS/moon-sun/zen-colorscheme-toggle-sun.uc.js) → choose **only one** and copy it into `chrome/JS/`
+- the **`icons/`** folder next to the script you chose → copy it into `chrome/JS/` too, so you get `chrome/JS/icons/`. Without it the icons are drawn black on Zen 1.24 and later, unless you did Step 2.
 - [**`userChrome.css`**](chrome/userChrome.css) → if you already have a `userChrome.css`, paste the contents at the end of your existing file. If you don't have one yet, copy it directly into `chrome/`.
 
 ---
@@ -140,7 +142,7 @@ To fully remove fx-autoconfig: delete `config.js` and `defaults/` from Zen's ins
 
 **Button not appearing** — Make sure the `.uc.js` is inside `chrome/JS/`, not directly in `chrome/`. Verify fx-autoconfig is installed correctly and that you cleared the startup cache.
 
-**Icon invisible or wrong color** — Set `svg.context-properties.content.enabled` to `true` in `about:config`.
+**Icon black or wrong color** — Make sure the `icons/` folder sits next to the script (`chrome/JS/icons/`). Setting `svg.context-properties.content.enabled` to `true` in `about:config` also works, but it switches the feature on for every website.
 
 **CSS not applying** — Check that `zen.themes.disable-all` is not `true` in `about:config`.
 
@@ -150,7 +152,7 @@ To fully remove fx-autoconfig: delete `config.js` and `defaults/` from Zen's ins
 
 The fx-autoconfig version registers a toolbar widget using `UC_API.Utils.createWidget()`, and the Sine version uses `CustomizableUI.createWidget()` directly — both allow the button to be dragged to any toolbar position and appear in the Customize menu.
 
-The icon is set as a data URI SVG on the button's existing `<image class="toolbarbutton-icon">` element, using `context-fill` so it inherits the toolbar icon color automatically. No extra DOM elements are added — hover, sizing, and alignment are handled natively by the toolbarbutton.
+The icon is set on the button's existing `<image class="toolbarbutton-icon">` element, using `context-fill` so it inherits the toolbar icon color automatically. The icons load from the `icons/` folder next to the script, because Zen 1.24 (Gecko 159) no longer applies `context-fill` to `data:` images in the browser window; the same icons are embedded in the script as a fallback. No extra DOM elements are added — hover, sizing, and alignment are handled natively by the toolbarbutton.
 
 Workspace defaults are stored as a JSON map in a browser preference, keyed by workspace UUID. A `TabSelect` listener detects workspace changes and applies the saved default automatically. Left-click overrides are tracked in-memory per workspace for the session and take priority over the saved default until the browser restarts.
 

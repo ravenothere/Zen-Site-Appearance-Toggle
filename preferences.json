@@ -102,7 +102,7 @@
   {
     "type": "checkbox",
     "property": "svg.context-properties.content.enabled",
-    "label": "⚠️ Enable SVG context-fill (required for icons to match toolbar color — keep this enabled)",
+    "label": "Enable SVG context-fill on websites (no longer needed for this mod's toolbar icons)",
     "defaultValue": true
   }
 ]

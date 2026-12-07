@@ -20,12 +20,33 @@
     return "data:image/svg+xml;utf8," + encodeURIComponent(svgContent);
   }
 
-  const MOON_SRC = makeSrc(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="context-fill" fill-opacity="context-fill-opacity">
+  // Gecko 159 (Zen 1.24) no longer applies context-fill to data: images in the
+  // browser window, so the embedded icons below render black on every theme.
+  // The same icons shipped as files in icons/ next to this script load from a
+  // chrome:// address, which keeps the toolbar's icon colour. If the file isn't
+  // there (for example only the script was copied), the embedded icon is used.
+  function packagedSrc(name, svgContent) {
+    const scripts = [Components.stack.filename];
+    for (const script of scripts) {
+      try {
+        const uri = Services.io.newURI("icons/" + name + ".svg", null, Services.io.newURI(script));
+        if (!uri.schemeIs("chrome")) continue;
+        const file = Cc["@mozilla.org/chrome/chrome-registry;1"]
+          .getService(Ci.nsIChromeRegistry)
+          .convertChromeURL(uri)
+          .QueryInterface(Ci.nsIFileURL).file;
+        if (file.exists()) return uri.spec;
+      } catch {}
+    }
+    return makeSrc(svgContent);
+  }
+
+  const MOON_SRC = packagedSrc("moon", `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="context-fill" fill-opacity="context-fill-opacity">
     <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
   </svg>`);
 
 
-  const SUN_SRC = makeSrc(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="context-fill" fill-opacity="context-fill-opacity">
+  const SUN_SRC = packagedSrc("sun", `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="context-fill" fill-opacity="context-fill-opacity">
     <circle cx="12" cy="12" r="4.5"/>
     <rect x="10.75" y="1"  width="2.5" height="4" rx="1.25" ry="1.25"/>
     <rect x="10.75" y="1"  width="2.5" height="4" rx="1.25" ry="1.25" transform="rotate(45 12 12)"/>
