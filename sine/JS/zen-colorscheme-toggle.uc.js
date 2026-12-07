@@ -105,7 +105,9 @@
     // the change-listener API even when the same Essential stays selected.
     window.addEventListener("ZenWorkspacesUIUpdate", onTabSelect);
     window.gZenWorkspaces?.addChangeListeners?.(onTabSelect);
+    window.addEventListener("activate", onWindowActivate);
     window.addEventListener("unload", () => {
+      window.removeEventListener("activate", onWindowActivate);
       gBrowser.tabContainer.removeEventListener("TabSelect", onTabSelect);
       window.removeEventListener("ZenWorkspacesUIUpdate", onTabSelect);
       window.gZenWorkspaces?.removeChangeListeners?.(onTabSelect);
@@ -152,12 +154,28 @@
 
   let _lastWorkspaceId = null;
 
+  // The preference is shared by every window, so only the window in front
+  // applies its workspace's appearance, and applies it again whenever it comes
+  // back to the front.
+  function isFrontWindow() {
+    const active = Services.focus.activeWindow;
+    return active ? active === window : Services.wm.getMostRecentBrowserWindow() === window;
+  }
+
   function onTabSelect() {
     const currentId = getActiveWorkspaceId();
-    if (currentId && currentId !== _lastWorkspaceId) {
+    if (!currentId || !isFrontWindow()) return;
+    if (currentId !== _lastWorkspaceId) {
       _lastWorkspaceId = currentId;
       applyWorkspaceState(currentId);
     }
+  }
+
+  function onWindowActivate() {
+    const currentId = getActiveWorkspaceId();
+    if (!currentId) return;
+    _lastWorkspaceId = currentId;
+    applyWorkspaceState(currentId);
   }
 
   // ── Icon resolution ───────────────────────────────────────────────────
@@ -292,6 +310,9 @@
   }
 
   function init() {
+    // Sine can load the script a second time in the same window. Keep the first
+    // copy, so the button, its menu and workspace tracking share one state.
+    if (window.__zenSiteAppearanceToggle) return;
     window.__zenSiteAppearanceToggle = { toggle, setupContextMenu };
     // Register once globally, but install workspace tracking in every window.
     if (!CustomizableUI.getWidget(WIDGET_ID)?.source) {
